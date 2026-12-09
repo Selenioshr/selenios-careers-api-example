@@ -49,10 +49,10 @@ Verifica la key y cada paso del flujo: listado, formulario, subida del CV, suger
 Para probar también una postulación, elige una vacante de prueba:
 
 ```bash
-JOB_ID=<id de la vacante> npm run smoke -- --apply
+JOB_ID=<id de la vacante> SMOKE_EMAIL=tu@empresa.com npm run smoke -- --apply
 ```
 
-El candidato usa un email `@example.com`, que no recibe correo. Para recibir el correo de confirmación, indica tu propio email con `SMOKE_EMAIL=tu@empresa.com`.
+Usa tu propio email: la API solo acepta direcciones que pueden recibir correo, y el candidato recibe la confirmación. Si vuelves a correr la prueba con el mismo email, la API actualiza esa postulación en lugar de crear otra.
 
 Crea un candidato ficticio en esa vacante, con el flujo completo (puntaje, notificaciones y correo de confirmación), y comprueba que un reintento con la misma `Idempotency-Key` no duplique la postulación.
 

@@ -123,6 +123,6 @@ En este ejemplo: `public/i18n.js` tiene los textos del sitio; `SITE_LANGUAGES` y
 
 - [ ] La key está en el servidor, en un secreto del entorno, con `jobs.read` y `applications.write`.
 - [ ] `npm run smoke` pasa con la key de producción.
-- [ ] Una postulación de prueba (`JOB_ID=<vacante de prueba> npm run smoke -- --apply`) aparece en Selenios con su CV, sus respuestas y el origen «Postulación vía API».
+- [ ] Una postulación de prueba (`JOB_ID=<vacante de prueba> SMOKE_EMAIL=<tu email> npm run smoke -- --apply`) aparece en Selenios con su CV, sus respuestas y el origen «Postulación vía API».
 - [ ] El sitio funciona en móvil, tablet y escritorio, y en cada idioma de `SITE_LANGUAGES`.
 - [ ] Hay un camino al listado completo cuando las sugerencias no devuelven nada o fallan.
