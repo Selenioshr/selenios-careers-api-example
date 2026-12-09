@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trabaja con nosotros</title>
+<link rel="stylesheet" href="/styles.css">
+<script src="/app.js" type="module"></script>
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-row">
+    <a class="brand" href="#/">Trabaja con nosotros</a>
+    <nav class="header-nav">
+      <a href="#/">Vacantes</a>
+      <a href="#/match" class="nav-cta">Encuentra tu vacante</a>
+      <label class="lang">
+        <span class="sr-only">Idioma</span>
+        <select id="language" aria-label="Idioma">
+          <option value="es">Español</option>
+          <option value="en">English</option>
+          <option value="pt">Português</option>
+        </select>
+      </label>
+    </nav>
+  </div>
+</header>
+
+<main id="view" class="wrap" tabindex="-1" aria-live="polite"></main>
+
+<aside id="debug" class="debug" hidden>
+  <div class="debug-head">
+    <strong>Llamadas a la API de Selenios</strong>
+    <span>Solo con DEBUG=true. La API key nunca llega al navegador.</span>
+  </div>
+  <table><tbody id="debug-rows"></tbody></table>
+</aside>
+
+<footer class="site-footer wrap">
+  Ejemplo de integración con la API pública de Selenios.
+</footer>
+</body>
+</html>
