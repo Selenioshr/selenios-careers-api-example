@@ -1,7 +1,8 @@
 // End-to-end check of your key and of the API contract this site relies on.
 //
 //   npm run smoke                          # reads, upload and suggestions: creates nothing
-//   JOB_ID=<id> npm run smoke -- --apply   # also applies to that vacancy (creates a candidate)
+//   JOB_ID=<id> SMOKE_EMAIL=<you@company.com> npm run smoke -- --apply
+//                                          # also applies to that vacancy (creates a candidate)
 //
 // Exit code 1 when any check fails.
 import { randomUUID } from 'node:crypto';
@@ -9,8 +10,10 @@ import { createSeleniosClient } from '../lib/selenios.mjs';
 import { buildSamplePdf, SAMPLE_CV_LINES } from './sample-cv.mjs';
 
 const APPLY = process.argv.includes('--apply');
-if (APPLY && !process.env.JOB_ID) {
-  console.error('--apply creates a real application: set JOB_ID to a test vacancy.');
+if (APPLY && (!process.env.JOB_ID || !process.env.SMOKE_EMAIL)) {
+  // The API only accepts emails that can receive mail, and sends the
+  // candidate a confirmation: use an address you read.
+  console.error('--apply creates a real application: set JOB_ID to a test vacancy and SMOKE_EMAIL to your own email.');
   process.exit(1);
 }
 const KNOWN_TYPES = new Set(['text', 'email', 'phone', 'url', 'date', 'number', 'boolean', 'select', 'multiselect', 'file', 'location', 'salary']);
@@ -119,7 +122,7 @@ if (!APPLY) {
     switch (f.name) {
       case 'firstName': return 'Lucía';
       case 'lastName': return `Prueba API ${stamp}`;
-      case 'email': return process.env.SMOKE_EMAIL || `api-smoke-${stamp}@example.com`;
+      case 'email': return process.env.SMOKE_EMAIL;
       case 'phoneNumber': return '+5491155550000';
       case 'resumeFile': return uploaded.uploadKey; // the same upload the match read
       case 'linkedinUrl': return undefined; // a LinkedIn URL triggers a paid scrape
@@ -127,7 +130,7 @@ if (!APPLY) {
     if (!f.required) return undefined;
     switch (f.type) {
       case 'text': return 'Respuesta de prueba';
-      case 'email': return `api-smoke-${stamp}@example.com`;
+      case 'email': return process.env.SMOKE_EMAIL;
       case 'phone': return '+5491155550000';
       case 'url': return 'https://example.com';
       case 'date': return f.maxDate && f.maxDate < '1995-05-21' ? f.maxDate : f.minDate && f.minDate > '1995-05-21' ? f.minDate : '1995-05-21';
@@ -157,14 +160,17 @@ if (!APPLY) {
 
   const key = randomUUID();
   const applied = await api.apply(target.id, payload, { idempotencyKey: key });
-  check('POST /jobs/{jobId}/applications responde 201', applied.status === 201, `${applied.status} ${applied.json?.error?.code ?? ''}`);
-  if (applied.status >= 400) console.log(JSON.stringify(applied.json?.error, null, 2));
-  if (applied.status === 201) {
+  // 201 the first time; 200 when SMOKE_EMAIL already applied to this vacancy
+  // (the API updates that application).
+  const ok = applied.status === 201 || applied.status === 200;
+  check('POST /jobs/{jobId}/applications responde 201 (o 200 si ese email ya se postuló)', ok, `${applied.status} ${applied.json?.error?.code ?? ''}`);
+  if (!ok) console.log(JSON.stringify(applied.json?.error, null, 2));
+  if (ok) {
     info(`applicationId ${applied.json.data.applicationId} · candidateId ${applied.json.data.candidateId}`);
     const replay = await api.apply(target.id, payload, { idempotencyKey: key });
     check(
       'Reenviar con la misma Idempotency-Key devuelve la primera respuesta',
-      replay.status === 201 && replay.replayed && replay.json?.data?.applicationId === applied.json.data.applicationId,
+      replay.status === applied.status && replay.replayed && replay.json?.data?.applicationId === applied.json.data.applicationId,
       `${replay.status} replayed=${replay.replayed}`
     );
     const conflict = await api.apply(target.id, { ...payload, language: payload.language === 'es' ? 'en' : 'es' }, { idempotencyKey: key });
