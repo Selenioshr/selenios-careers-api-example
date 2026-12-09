@@ -6,6 +6,8 @@ Un sitio de empleos completo, sin dependencias, que usa la API pública de Selen
 2. **Sugerir vacantes para un CV** con el AI Match de Selenios.
 3. **Recibir postulaciones** con el formulario de cada vacante, y reutilizar el CV de las sugerencias.
 
+Todo en español, inglés y portugués: las vacantes, el formulario y el consentimiento llegan traducidos desde la API, y el sitio traduce sus propios textos y mensajes de error.
+
 Cada postulación pasa por el mismo proceso que una del sitio de empleos de Selenios y queda con el origen «Postulación vía API».
 
 > Es un ejemplo de referencia: muestra cómo usar la API, no es un producto. Las decisiones de diseño están explicadas en [BEST_PRACTICES.md](BEST_PRACTICES.md).
@@ -32,6 +34,7 @@ npm start                 # http://localhost:4600
 | --- | --- | --- |
 | `SELENIOS_API_KEY` | Sí | La API key, empieza con `selk_`. |
 | `SELENIOS_API_URL` | No | Por defecto, `https://back.selenios.com/api/v1`. |
+| `SITE_LANGUAGES` | No | Idiomas del sitio, separados por comas; el primero es el predeterminado. Por defecto, `es,en,pt`. Al iniciar, se descartan los que tu organización no usa. |
 | `PORT` | No | Por defecto, `4600`. |
 | `DEBUG` | No | `true` muestra en la página cada llamada a Selenios (sin datos personales ni la key). |
 
@@ -56,7 +59,7 @@ Crea un candidato ficticio en esa vacante, con el flujo completo (puntaje, notif
 ```
 server.mjs            Servidor HTTP: guarda la key, cachea las vacantes y expone /api/* al navegador
 lib/selenios.mjs      Cliente de la API de Selenios (solo del lado del servidor)
-public/               El sitio: index.html, app.js y styles.css, sin build
+public/               El sitio: index.html, app.js, i18n.js (textos es/en/pt) y styles.css, sin build
 scripts/smoke.mjs     Prueba de punta a punta
 scripts/sample-cv.mjs CV ficticio en PDF para las pruebas
 ```

@@ -104,10 +104,25 @@ En este ejemplo: el callback `onCall` en `server.mjs`. Con `DEBUG=true`, la pág
 
 En este ejemplo: `ERROR_MESSAGES` y `submit` en `renderApply()`, en `public/app.js`.
 
+## 11. Muestra las vacantes en el idioma del visitante
+
+La API traduce las vacantes, el formulario y el consentimiento: tu sitio solo traduce sus propios textos.
+
+- Define los idiomas de tu sitio (este ejemplo: español, inglés y portugués) y verifica al iniciar que la organización los use: un idioma que no usa responde `400 BAD_REQUEST` con `supportedLanguages`.
+- En la primera visita, elige el idioma del navegador si tu sitio lo ofrece; después, respeta la elección del visitante.
+- Pide cada llamada con `language`: el listado, la vacante, el formulario y las sugerencias. Envía en la postulación el `language` del formulario que mostraste.
+- Guarda una copia del listado por idioma.
+- Si una vacante no está traducida, la API la devuelve en su idioma original: compara `language` con el que pediste, avísale al visitante y ofrécele los idiomas de `availableLanguages`.
+- Si la vacante trae `applicationLanguages`, solo recibe postulaciones en esos idiomas: muestra el formulario en uno de ellos.
+- Respeta `direction` en el contenido de la vacante, y formatea fechas y montos con el idioma del visitante.
+- Traduce también los mensajes de error: el visitante los lee en su idioma.
+
+En este ejemplo: `public/i18n.js` tiene los textos del sitio; `SITE_LANGUAGES` y `validateSiteLanguages()` están en `server.mjs`; `renderJob()` y `renderApply()` en `public/app.js`.
+
 ## Antes de salir a producción
 
 - [ ] La key está en el servidor, en un secreto del entorno, con `jobs.read` y `applications.write`.
 - [ ] `npm run smoke` pasa con la key de producción.
 - [ ] Una postulación de prueba (`JOB_ID=<vacante de prueba> npm run smoke -- --apply`) aparece en Selenios con su CV, sus respuestas y el origen «Postulación vía API».
-- [ ] El sitio funciona en móvil, tablet y escritorio.
+- [ ] El sitio funciona en móvil, tablet y escritorio, y en cada idioma de `SITE_LANGUAGES`.
 - [ ] Hay un camino al listado completo cuando las sugerencias no devuelven nada o fallan.

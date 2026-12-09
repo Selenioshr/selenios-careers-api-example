@@ -1,6 +1,8 @@
 // Careers site front end. It talks only to this site's own server (/api/*),
 // which holds the Selenios API key. Plain modules, no build step.
 
+import { isRtl, languageName, nativeLanguageName, preferredLanguage, translate, uiLanguageFor } from './i18n.js';
+
 const view = document.getElementById('view');
 const languageSelect = document.getElementById('language');
 
@@ -8,7 +10,10 @@ const languageSelect = document.getElementById('language');
 // State
 // ---------------------------------------------------------------------------
 const state = {
-  language: localStorage.getItem('language') || 'es',
+  /** The language the visitor reads vacancies in (rule 11). Set on start-up. */
+  language: null,
+  /** The site's languages, from the server's SITE_LANGUAGES. */
+  languages: [],
   lastMatches: null,
   /** The CV uploaded for suggestions: one upload, one application (rule 7). */
   get matchedCv() {
@@ -30,27 +35,25 @@ const state = {
 const esc = (value) =>
   String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-const MODALITY = { 'on-site': 'Presencial', remote: 'Remoto', hybrid: 'Híbrido' };
-const PERIOD = { hour: 'por hora', hourly: 'por hora', day: 'por día', daily: 'por día', week: 'por semana', weekly: 'por semana', month: 'por mes', monthly: 'por mes', year: 'por año', yearly: 'por año', annual: 'por año' };
-const periodLabel = (period) => PERIOD[period] || period;
+/** The page's own text in the visitor's language (rule 11). */
+const t = (key, vars) => translate(state.language, key, vars);
+/** Dates and numbers follow the visitor's language too. */
+const locale = () => state.language;
 
-/** What a visitor reads for each API error code. Never the raw API message. */
-const ERROR_MESSAGES = {
-  UPLOAD_INVALID: 'No pudimos leer el archivo. Sube tu CV en PDF o Word con texto seleccionable, o una foto nítida.',
-  FILE_TOO_LARGE: 'El archivo supera el tamaño permitido. Sube un archivo más liviano.',
-  SERVICE_UNAVAILABLE: 'No pudimos analizar tu CV en este momento. Intenta nuevamente en unos minutos o explora todas las vacantes.',
-  RATE_LIMITED: 'Estamos recibiendo muchas solicitudes. Intenta nuevamente en unos minutos.',
-  VALIDATION_FAILED: 'Revisa los campos marcados.',
-  CONSENT_REQUIRED: 'Para postularte, acepta la política de privacidad.',
-  CONSENT_TEXT_CHANGED: 'La política de privacidad se actualizó. Léela y acéptala nuevamente para continuar.',
-  ALREADY_APPLIED: 'Ya tienes una postulación en curso para esta vacante.',
-  IDENTITY_CONFLICT: 'El email y el perfil de LinkedIn corresponden a personas distintas. Revisa ambos datos.',
-  JOB_CLOSED: 'Esta vacante ya no recibe postulaciones.',
-  NOT_FOUND: 'Esta vacante ya no está publicada.',
-  TIMEOUT: 'La solicitud tardó demasiado. Verifica tu conexión e intenta nuevamente.',
+const PERIOD_ALIASES = { hourly: 'hour', daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year', annual: 'year' };
+const periodLabel = (period) => {
+  const key = `period.${PERIOD_ALIASES[period] || period}`;
+  const text = t(key);
+  return text === key ? period : text;
 };
-const DEFAULT_ERROR = 'No pudimos completar la solicitud. Verifica tu conexión e intenta nuevamente.';
-const messageFor = (error) => ERROR_MESSAGES[error?.code] || DEFAULT_ERROR;
+const modalityLabel = (modality) => (modality ? t(`modality.${modality}`) : '');
+
+/** What a visitor reads for each API error code, never the raw API message (rule 10). */
+const messageFor = (error) => {
+  const key = `errors.${error?.code}`;
+  const text = error?.code ? t(key) : null;
+  return typeof text === 'string' && text !== key ? text : t('errors.DEFAULT');
+};
 
 async function api(path, options = {}) {
   let res;
@@ -100,69 +103,77 @@ function sanitizeHtml(html) {
 }
 
 function jobMeta(job) {
-  return [job.locations?.join(' · '), MODALITY[job.modalityOfWork], job.department].filter(Boolean).join(' · ');
+  return [job.locations?.join(' · '), modalityLabel(job.modalityOfWork), job.department].filter(Boolean).join(' · ');
 }
 
 function jobCard(job, { matchPercent } = {}) {
   return `
     <a class="job" href="#/jobs/${esc(job.id)}">
-      <div>
-        <div class="job-title" dir="${esc(job.direction || 'auto')}">${esc(job.title)}</div>
+      <div dir="${esc(job.direction || 'auto')}" lang="${esc(job.language || '')}">
+        <div class="job-title">${esc(job.title)}</div>
         <div class="job-meta">${esc(jobMeta(job))}</div>
+        ${job.language && job.language !== state.language ? `<span class="chip">${esc(t('inLanguage', { language: languageName(job.language, locale()) }))}</span>` : ''}
       </div>
       <div class="job-side">
-        ${matchPercent != null ? `<span class="pct">${matchPercent}% de coincidencia</span>` : ''}
-        <span class="btn secondary">Ver vacante</span>
+        ${matchPercent != null ? `<span class="pct">${esc(t('matchPercent', { percent: matchPercent }))}</span>` : ''}
+        <span class="btn secondary">${esc(t('viewJob'))}</span>
       </div>
     </a>`;
 }
+
+/**
+ * Each navigation gets a number. A page that is still loading when the
+ * visitor moves on must not paint over the new one.
+ */
+let currentRender = 0;
+const isStale = (renderId) => renderId !== currentRender;
 
 const loading = (text) => `<div class="loading"><span class="spinner"></span><span>${esc(text)}</span></div>`;
 const notice = (kind, text) => `<div class="notice ${kind}" role="${kind === 'err' ? 'alert' : 'status'}">${text}</div>`;
 
 function setTitle(text) {
-  document.title = text ? `${text} · Trabaja con nosotros` : 'Trabaja con nosotros';
+  document.title = text ? `${text} · ${t('siteTitle')}` : t('siteTitle');
 }
 
 // ---------------------------------------------------------------------------
 // Page: job list
 // ---------------------------------------------------------------------------
-async function renderHome() {
+async function renderHome(renderId) {
   setTitle('');
   view.innerHTML = `
-    <h1>Vacantes abiertas</h1>
-    <p class="lede">Conoce las posiciones disponibles y postúlate en pocos minutos.</p>
+    <h1>${esc(t('homeTitle'))}</h1>
+    <p class="lede">${esc(t('homeLede'))}</p>
     <section class="card match-cta">
       <div>
-        <h2 class="m0">Encuentra las vacantes para tu perfil</h2>
-        <p>Sube tu CV y te sugerimos las posiciones que mejor coinciden con tu experiencia.</p>
+        <h2 class="m0">${esc(t('matchCtaTitle'))}</h2>
+        <p>${esc(t('matchCtaText'))}</p>
       </div>
-      <a class="btn" href="#/match">Subir mi CV</a>
+      <a class="btn" href="#/match">${esc(t('matchCtaButton'))}</a>
     </section>
     <div class="toolbar">
-      <label class="sr-only" for="search">Buscar por puesto o ubicación</label>
-      <input id="search" type="search" placeholder="Buscar por puesto o ubicación" autocomplete="off">
+      <label class="sr-only" for="search">${esc(t('searchPlaceholder'))}</label>
+      <input id="search" type="search" placeholder="${esc(t('searchPlaceholder'))}" autocomplete="off">
     </div>
     <div id="jobs" class="jobs">${'<div class="skeleton"></div>'.repeat(4)}</div>`;
 
   const res = await api(withLanguage('/api/jobs'));
   const list = document.getElementById('jobs');
-  if (!list) return;
+  if (!list || isStale(renderId)) return;
   if (res.status !== 200) {
-    if (res.error?.code === 'BAD_REQUEST' && res.error?.details?.supportedLanguages) {
-      // The organization does not publish in this language: fall back.
-      setLanguage(res.error.details.supportedLanguages[0]);
+    if (res.status === 400 && state.language !== state.languages[0]) {
+      // Not one of the site's languages (an old saved choice): use the default.
+      setLanguage(state.languages[0]);
       return;
     }
-    list.innerHTML = notice('err', 'No pudimos cargar las vacantes. Intenta nuevamente en unos minutos.');
+    list.innerHTML = notice('err', esc(t('jobsLoadError')));
     return;
   }
   const draw = (filter = '') => {
-    const term = filter.trim().toLowerCase();
-    const jobs = res.jobs.filter((job) => !term || `${job.title} ${job.locations.join(' ')}`.toLowerCase().includes(term));
+    const term = filter.trim().toLocaleLowerCase(locale());
+    const jobs = res.jobs.filter((job) => !term || `${job.title} ${job.locations.join(' ')}`.toLocaleLowerCase(locale()).includes(term));
     list.innerHTML = jobs.length
       ? jobs.map((job) => jobCard(job)).join('')
-      : `<div class="empty">${res.jobs.length ? 'Ninguna vacante coincide con tu búsqueda.' : 'No hay vacantes abiertas en este momento.'}</div>`;
+      : `<div class="empty">${esc(res.jobs.length ? t('noSearchResults') : t('noJobs'))}</div>`;
   };
   draw();
   document.getElementById('search').addEventListener('input', (ev) => draw(ev.target.value));
@@ -184,34 +195,33 @@ async function uploadFile(file) {
 function renderMatches(matches) {
   if (!matches.length) {
     return `<div class="card empty">
-      <h2>No encontramos vacantes que coincidan lo suficiente con tu perfil</h2>
-      <p>Puede haber otras posiciones de tu interés entre todas las vacantes abiertas.</p>
-      <a class="btn" href="#/">Ver todas las vacantes</a></div>`;
+      <h2>${esc(t('noMatchesTitle'))}</h2>
+      <p>${esc(t('noMatchesText'))}</p>
+      <a class="btn" href="#/">${esc(t('viewAllJobs'))}</a></div>`;
   }
   return `
-    <h2>Vacantes sugeridas para tu perfil</h2>
-    <p class="muted">Ordenadas de mayor a menor coincidencia. Al postularte, usaremos el CV que acabas de subir.</p>
+    <h2>${esc(t('matchesTitle'))}</h2>
+    <p class="muted">${esc(t('matchesNote'))}</p>
     <div class="jobs">${matches.map((job) => jobCard(job, { matchPercent: job.matchPercent })).join('')}</div>
-    <div class="actions"><a class="btn secondary" href="#/">Ver todas las vacantes</a></div>`;
+    <div class="actions"><a class="btn secondary" href="#/">${esc(t('viewAllJobs'))}</a></div>`;
 }
 
 function renderMatch() {
-  setTitle('Encuentra tu vacante');
+  setTitle(t('navMatch'));
   const previous = state.lastMatches && state.matchedCv;
   view.innerHTML = `
-    <h1>Encuentra las vacantes para tu perfil</h1>
-    <p class="lede">Sube tu CV y analizaremos tu experiencia para sugerirte las posiciones abiertas que mejor coinciden.
-      No se crea ninguna postulación hasta que decidas postularte.</p>
+    <h1>${esc(t('matchTitle'))}</h1>
+    <p class="lede">${esc(t('matchLede'))}</p>
     <form id="match-form" class="card" novalidate>
       <label class="dropzone" id="dropzone">
         <input type="file" id="cv" accept="${CV_ACCEPT}" required>
-        <strong>Arrastra tu CV aquí o haz clic para elegirlo</strong>
-        <span class="muted small">PDF, Word, texto o una foto nítida.</span>
+        <strong>${esc(t('dropTitle'))}</strong>
+        <span class="muted small">${esc(t('dropFormats'))}</span>
         <div class="file-picked" id="picked"></div>
       </label>
       <div class="actions">
-        <button class="btn" type="submit" id="match-btn" disabled>Buscar vacantes</button>
-        <span class="muted small" id="match-hint">Elige un archivo para continuar.</span>
+        <button class="btn" type="submit" id="match-btn" disabled>${esc(t('matchButton'))}</button>
+        <span class="muted small" id="match-hint">${esc(t('matchHint'))}</span>
       </div>
     </form>
     <div id="match-result">${previous ? renderMatches(state.lastMatches) : ''}</div>`;
@@ -240,7 +250,7 @@ function renderMatch() {
     const result = document.getElementById('match-result');
     button.disabled = true;
     const started = Date.now();
-    result.innerHTML = loading('Subiendo tu CV…');
+    result.innerHTML = loading(t('uploadingCv'));
 
     const uploaded = await uploadFile(file);
     if (uploaded.status !== 201) {
@@ -251,7 +261,7 @@ function renderMatch() {
     // Rule 6: the match takes several seconds. Say so, and show it is alive.
     const tick = setInterval(() => {
       const seconds = Math.round((Date.now() - started) / 1000);
-      result.innerHTML = loading(`Analizando tu experiencia. Puede tardar hasta 30 segundos (${seconds} s).`);
+      result.innerHTML = loading(t('analyzing', { seconds }));
     }, 1000);
     const res = await api('/api/matches', {
       method: 'POST',
@@ -266,7 +276,7 @@ function renderMatch() {
       // still leaves the full list one click away.
       result.innerHTML =
         notice('err', esc(messageFor(res.error))) +
-        (res.error?.code === 'UPLOAD_INVALID' ? '' : '<div class="actions"><a class="btn secondary" href="#/">Ver todas las vacantes</a></div>');
+        (res.error?.code === 'UPLOAD_INVALID' ? '' : `<div class="actions"><a class="btn secondary" href="#/">${esc(t('viewAllJobs'))}</a></div>`);
       return;
     }
     state.matchedCv = { uploadKey: uploaded.uploadKey, fileName: file.name };
@@ -278,46 +288,63 @@ function renderMatch() {
 // ---------------------------------------------------------------------------
 // Page: vacancy
 // ---------------------------------------------------------------------------
-async function renderJob(jobId) {
-  view.innerHTML = loading('Cargando la vacante…');
+async function renderJob(jobId, renderId) {
+  view.innerHTML = loading(t('loadingJob'));
   const res = await api(withLanguage(`/api/jobs/${encodeURIComponent(jobId)}`));
+  if (isStale(renderId)) return;
   if (res.status !== 200) {
-    view.innerHTML = notice('err', esc(messageFor(res.error))) + '<a class="btn secondary" href="#/">Ver todas las vacantes</a>';
+    view.innerHTML = notice('err', esc(messageFor(res.error))) + `<a class="btn secondary" href="#/">${esc(t('viewAllJobs'))}</a>`;
     return;
   }
   const job = res.job;
   setTitle(job.title);
   const suggested = state.lastMatches?.find((m) => m.id === job.id);
   const salary = job.salaryRange
-    ? `${esc(job.salaryRange.currency)} ${job.salaryRange.min.toLocaleString('es')} – ${job.salaryRange.max.toLocaleString('es')} ${esc(periodLabel(job.salaryRange.period))}`
+    ? `${esc(job.salaryRange.currency)} ${job.salaryRange.min.toLocaleString(locale())} – ${job.salaryRange.max.toLocaleString(locale())} ${esc(periodLabel(job.salaryRange.period))}`
     : null;
   const dir = esc(job.direction || 'auto');
+  // Rule 11: the API falls back to the original language when a vacancy is
+  // not translated. Say so, and offer the site languages it does have.
+  const others = (job.availableLanguages || []).filter((code) => code !== job.language && state.languages.includes(code));
+  const translationNote =
+    job.language && job.language !== state.language
+      ? notice(
+          'info',
+          `${esc(t('notTranslated', { requested: languageName(state.language, locale()), served: languageName(job.language, locale()) }))}${
+            others.length
+              ? ` ${esc(t('alsoIn'))} ${others.map((code) => `<button type="button" class="linklike" data-lang="${esc(code)}">${esc(nativeLanguageName(code))}</button>`).join(' · ')}`
+              : ''
+          }`
+        )
+      : '';
 
   view.innerHTML = `
-    <a href="#/" class="small">← Todas las vacantes</a>
+    <a href="#/" class="small">${esc(t('backToJobs'))}</a>
+    ${translationNote}
     <div class="layout mt12">
       <article class="card" dir="${dir}" lang="${esc(job.language || '')}">
         <h1>${esc(job.title)}</h1>
         <div class="muted">${esc(job.companyName)}</div>
         <div class="chips">
           ${job.locations.map((l) => `<span class="chip">${esc(l)}</span>`).join('')}
-          ${MODALITY[job.modalityOfWork] ? `<span class="chip">${MODALITY[job.modalityOfWork]}</span>` : ''}
+          ${job.modalityOfWork ? `<span class="chip">${esc(modalityLabel(job.modalityOfWork))}</span>` : ''}
           ${job.department ? `<span class="chip">${esc(job.department)}</span>` : ''}
           ${salary ? `<span class="chip">${salary}</span>` : ''}
         </div>
         ${job.video?.url ? `<video controls preload="none" src="${esc(job.video.url)}" ${job.video.thumbnailUrl ? `poster="${esc(job.video.thumbnailUrl)}"` : ''}></video>` : ''}
         <div class="rich">${sanitizeHtml(job.description)}</div>
-        ${job.requirements?.length ? `<h3>Requisitos</h3><ul>${job.requirements.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
-        ${job.benefits ? `<h3>Beneficios</h3><div class="rich">${sanitizeHtml(job.benefits)}</div>` : ''}
-        ${job.companyDescription ? `<h3>Sobre la empresa</h3><div class="rich">${sanitizeHtml(job.companyDescription)}</div>` : ''}
+        ${job.requirements?.length ? `<h3>${esc(t('requirements'))}</h3><ul>${job.requirements.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
+        ${job.benefits ? `<h3>${esc(t('benefits'))}</h3><div class="rich">${sanitizeHtml(job.benefits)}</div>` : ''}
+        ${job.companyDescription ? `<h3>${esc(t('aboutCompany'))}</h3><div class="rich">${sanitizeHtml(job.companyDescription)}</div>` : ''}
       </article>
       <aside class="card sticky">
-        ${suggested ? `<p><span class="pct">${suggested.matchPercent}% de coincidencia</span></p>` : ''}
-        <p class="small muted mt0">Publicada el ${new Date(job.publishedAt).toLocaleDateString('es')}</p>
-        <a class="btn full" href="#/jobs/${esc(job.id)}/apply">Postularme</a>
-        ${state.matchedCv ? `<p class="small muted">Usaremos el CV que subiste: ${esc(state.matchedCv.fileName)}.</p>` : ''}
+        ${suggested ? `<p><span class="pct">${esc(t('matchPercent', { percent: suggested.matchPercent }))}</span></p>` : ''}
+        <p class="small muted mt0">${esc(t('publishedOn', { date: new Date(job.publishedAt).toLocaleDateString(locale(), { dateStyle: 'long' }) }))}</p>
+        <a class="btn full" href="#/jobs/${esc(job.id)}/apply">${esc(t('apply'))}</a>
+        ${state.matchedCv ? `<p class="small muted">${esc(t('cvReusedShort', { file: state.matchedCv.fileName }))}</p>` : ''}
       </aside>
     </div>`;
+  view.querySelectorAll('[data-lang]').forEach((b) => b.addEventListener('click', () => setLanguage(b.dataset.lang)));
 }
 
 // ---------------------------------------------------------------------------
@@ -331,7 +358,7 @@ function inputFor(field) {
     case 'email':
       return `<input type="email" id="${id}" autocomplete="email" ${required} ${described}>`;
     case 'phone':
-      return `<input type="tel" id="${id}" autocomplete="tel" placeholder="+54 9 11 1234 5678" ${required} ${described}>`;
+      return `<input type="tel" id="${id}" autocomplete="tel" dir="ltr" placeholder="${esc(t('phonePlaceholder'))}" ${required} ${described}>`;
     case 'url':
       return `<input type="url" id="${id}" placeholder="https://" ${required} ${described}>`;
     case 'date':
@@ -340,9 +367,9 @@ function inputFor(field) {
     case 'salary':
       return `<input type="number" inputmode="decimal" step="any" id="${id}" ${required} ${described}>`;
     case 'boolean':
-      return `<select id="${id}" ${required} ${described}><option value="">Selecciona una opción</option><option value="true">Sí</option><option value="false">No</option></select>`;
+      return `<select id="${id}" ${required} ${described}><option value="">${esc(t('selectOption'))}</option><option value="true">${esc(t('yes'))}</option><option value="false">${esc(t('no'))}</option></select>`;
     case 'select':
-      return `<select id="${id}" ${required} ${described}><option value="">Selecciona una opción</option>${(field.options || [])
+      return `<select id="${id}" ${required} ${described}><option value="">${esc(t('selectOption'))}</option>${(field.options || [])
         .map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`)
         .join('')}</select>`;
     case 'multiselect':
@@ -352,11 +379,11 @@ function inputFor(field) {
     case 'file': {
       const accept = (field.formats || []).map((f) => `.${f.extension}`).join(',');
       const reuse = field.name === 'resumeFile' && state.matchedCv;
-      return `${reuse ? `<div class="reused" id="${id}-reused">Usaremos el CV que subiste: <strong>${esc(state.matchedCv.fileName)}</strong>. Si prefieres otro archivo, elígelo aquí.</div>` : ''}
+      return `${reuse ? `<div class="reused" id="${id}-reused">${esc(t('cvReused', { file: state.matchedCv.fileName }))}</div>` : ''}
         <input type="file" id="${id}" accept="${esc(accept)}" ${described}>`;
     }
     case 'location':
-      return `<input type="text" id="${id}" autocomplete="address-level2" placeholder="Barrio y ciudad" ${required} ${described}>`;
+      return `<input type="text" id="${id}" autocomplete="address-level2" placeholder="${esc(t('locationPlaceholder'))}" ${required} ${described}>`;
     default:
       return `<input type="text" id="${id}" ${field.name === 'firstName' ? 'autocomplete="given-name"' : field.name === 'lastName' ? 'autocomplete="family-name"' : ''} ${required} ${described}>`;
   }
@@ -366,12 +393,12 @@ function fieldHelp(field) {
   const parts = [];
   if (field.description) parts.push(esc(field.description));
   if (field.type === 'salary' && field.salary) {
-    parts.push(`Monto en ${esc(field.salary.currency)}, ${esc(periodLabel(field.salary.period))}${field.salary.basis ? `, ${esc(field.salary.basis)}` : ''}.`);
+    parts.push(esc(t('salaryHelp', { currency: field.salary.currency, period: `${periodLabel(field.salary.period)}${field.salary.basis ? `, ${field.salary.basis}` : ''}` })));
   }
   // The recruiter's own help text usually names the formats already.
   if (field.type === 'file' && field.formats?.length && !field.description) {
     const mb = Math.floor(Math.min(...field.formats.map((f) => f.maxSizeBytes)) / 1048576);
-    parts.push(`Formatos: ${field.formats.map((f) => esc(f.extension.toUpperCase())).join(', ')}. Hasta ${mb} MB.`);
+    parts.push(esc(t('fileHelp', { formats: field.formats.map((f) => f.extension.toUpperCase()).join(', '), mb })));
   }
   return parts.length ? `<div class="help">${parts.join(' ')}</div>` : '';
 }
@@ -427,38 +454,49 @@ function clearErrors() {
   document.querySelectorAll('.field-error').forEach((e) => (e.textContent = ''));
 }
 
-async function renderApply(jobId) {
-  view.innerHTML = loading('Cargando el formulario…');
+async function renderApply(jobId, renderId = currentRender) {
+  view.innerHTML = loading(t('loadingForm'));
+  const jobRes = await api(withLanguage(`/api/jobs/${encodeURIComponent(jobId)}`));
+  if (isStale(renderId)) return;
+  const job = jobRes.job;
+  // Rule 11: a vacancy can take applications only in some languages. Ask for
+  // the form in the visitor's language when it is one of them, else in the
+  // first one, and say so.
+  const accepted = job?.applicationLanguages;
+  const formLanguage = accepted?.length && !accepted.includes(state.language) ? accepted[0] : state.language;
   // Rule 3: read the form for every application; the team may change it.
-  const [jobRes, formRes] = await Promise.all([
-    api(withLanguage(`/api/jobs/${encodeURIComponent(jobId)}`)),
-    api(withLanguage(`/api/jobs/${encodeURIComponent(jobId)}/form`)),
-  ]);
+  const formRes = await api(`/api/jobs/${encodeURIComponent(jobId)}/form?language=${encodeURIComponent(formLanguage)}`);
+  if (isStale(renderId)) return;
   if (formRes.status !== 200) {
-    view.innerHTML = notice('err', esc(messageFor(formRes.error))) + '<a class="btn secondary" href="#/">Ver todas las vacantes</a>';
+    view.innerHTML = notice('err', esc(messageFor(formRes.error))) + `<a class="btn secondary" href="#/">${esc(t('viewAllJobs'))}</a>`;
     return;
   }
   const form = formRes.form;
-  const job = jobRes.job;
-  setTitle(`Postulación · ${job?.title ?? ''}`);
+  setTitle(job?.title ?? '');
+  const formDir = isRtl(form.language) ? 'rtl' : 'ltr';
+  const languageNote =
+    formLanguage !== state.language
+      ? notice('info', esc(t('formLanguageNote', { languages: accepted.map((code) => languageName(code, locale())).join(', '), language: languageName(formLanguage, locale()) })))
+      : '';
 
   view.innerHTML = `
-    <a href="#/jobs/${esc(jobId)}" class="small">← Volver a la vacante</a>
+    <a href="#/jobs/${esc(jobId)}" class="small">${esc(t('backToJob'))}</a>
     <div class="card mt12 narrow">
-      <h1>Postúlate a ${esc(job?.title ?? 'esta vacante')}</h1>
-      <p class="muted">Los campos marcados con <span class="req">*</span> son obligatorios.</p>
-      <form id="apply-form" novalidate>
+      <h1 dir="${esc(job?.direction || 'auto')}">${esc(t('applyTitle', { title: job?.title ?? t('applyFallbackTitle') }))}</h1>
+      <p class="muted">${esc(t('requiredNote')).replace('*', '<span class="req">*</span>')}</p>
+      ${languageNote}
+      <form id="apply-form" novalidate dir="${formDir}" lang="${esc(form.language || '')}">
         ${renderFormFields(form)}
         ${form.consent
           ? `<div class="field" data-name="consent">
               <label class="choice"><input type="checkbox" id="consent" aria-describedby="consent-error">
-                <span class="consent-text">${esc(form.consent.text)}${form.consent.privacyPolicyUrl ? ` <a href="${esc(form.consent.privacyPolicyUrl)}" target="_blank" rel="noopener noreferrer">Ver la política de privacidad</a>` : ''}</span></label>
+                <span class="consent-text">${esc(form.consent.text)}${form.consent.privacyPolicyUrl ? ` <a href="${esc(form.consent.privacyPolicyUrl)}" target="_blank" rel="noopener noreferrer">${esc(t('privacyLink'))}</a>` : ''}</span></label>
               ${form.consent.dataRetention ? `<label class="choice"><input type="checkbox" id="retention"> <span>${esc(form.consent.dataRetention.label)}</span></label>` : ''}
               <div class="field-error" id="consent-error"></div>
             </div>`
           : ''}
         <div id="apply-status"></div>
-        <div class="actions"><button class="btn" type="submit" id="apply-btn">Enviar postulación</button></div>
+        <div class="actions"><button class="btn" type="submit" id="apply-btn">${esc(t('submit'))}</button></div>
       </form>
     </div>`;
 
@@ -483,19 +521,21 @@ async function renderApply(jobId) {
       if (field.type === 'file' && !value && field.name === 'resumeFile' && state.matchedCv) value = { reuse: true };
       values[field.name] = value;
       if (field.required && value === undefined) {
-        showFieldError(field.name, 'Completa este campo.');
+        showFieldError(field.name, t('fieldRequired'));
         firstInvalid ??= field.name;
       }
     }
     for (const group of form.requireOneOf || []) {
+      // A group of one required field already says "complete this field".
+      if (group.length === 1 && form.fields.find((f) => f.name === group[0])?.required) continue;
       if (group.every((name) => values[name] === undefined)) {
         const labels = group.map((name) => form.fields.find((f) => f.name === name)?.label ?? name);
-        showFieldError(group[0], `Completa al menos uno de estos campos: ${labels.join(' o ')}.`);
+        showFieldError(group[0], t('requireOneOf', { fields: labels.join(t('or')) }));
         firstInvalid ??= group[0];
       }
     }
     if (form.consent && !document.getElementById('consent').checked) {
-      document.getElementById('consent-error').textContent = 'Para postularte, acepta la política de privacidad.';
+      document.getElementById('consent-error').textContent = t('consentRequired');
       firstInvalid ??= 'consent';
     }
     if (firstInvalid) {
@@ -504,7 +544,7 @@ async function renderApply(jobId) {
     }
 
     button.disabled = true;
-    status.innerHTML = loading('Enviando tu postulación…');
+    status.innerHTML = loading(t('sending'));
     try {
       const answers = {};
       for (const field of form.fields) {
@@ -554,7 +594,7 @@ async function renderApply(jobId) {
         for (const item of error.details.fields) {
           const name = item.field.replace(/^answers\.?/, '');
           // The API writes field messages in English for developers: show ours.
-          if (!showFieldError(name || form.fields[0].name, 'Revisa este dato.')) continue;
+          if (!showFieldError(name || form.fields[0].name, t('checkField'))) continue;
         }
       }
       if (error.code === 'UPLOAD_INVALID') {
@@ -565,11 +605,12 @@ async function renderApply(jobId) {
           document.getElementById('f-resumeFile-reused')?.remove();
         }
         const fileField = form.fields.find((f) => f.type === 'file' && values[f.name] !== undefined);
-        if (fileField) showFieldError(fileField.name, 'Sube el archivo nuevamente.');
+        if (fileField) showFieldError(fileField.name, t('uploadAgain'));
       }
       if (error.code === 'CONSENT_TEXT_CHANGED') {
         status.innerHTML = notice('warn', esc(messageFor(error)));
-        setTimeout(() => renderApply(jobId), 2500);
+        const renderId = currentRender;
+        setTimeout(() => !isStale(renderId) && renderApply(jobId, renderId), 2500);
         return;
       }
       status.innerHTML = notice('err', esc(messageFor(error)));
@@ -580,14 +621,15 @@ async function renderApply(jobId) {
 }
 
 function renderThanks(jobId, updated) {
-  setTitle('Postulación enviada');
+  const title = updated ? t('thanksUpdatedTitle') : t('thanksTitle');
+  setTitle(title);
   view.innerHTML = `
     <div class="card narrow">
-      <h1>${updated ? 'Actualizamos tu postulación' : 'Recibimos tu postulación'}</h1>
-      <p>Te enviamos un correo de confirmación. El equipo de selección revisará tu perfil y te contactará si avanzas en el proceso.</p>
+      <h1>${esc(title)}</h1>
+      <p>${esc(t('thanksText'))}</p>
       <div class="actions">
-        <a class="btn" href="#/">Ver más vacantes</a>
-        <a class="btn secondary" href="#/jobs/${esc(jobId)}">Volver a la vacante</a>
+        <a class="btn" href="#/">${esc(t('moreJobs'))}</a>
+        <a class="btn secondary" href="#/jobs/${esc(jobId)}">${esc(t('backToJob').replace(/^←\s*/, ''))}</a>
       </div>
     </div>`;
 }
@@ -598,27 +640,34 @@ function renderThanks(jobId, updated) {
 function route() {
   const hash = location.hash || '#/';
   const [path, query] = hash.slice(1).split('?');
+  const renderId = ++currentRender;
   let m;
-  if (path === '/' || path === '') renderHome();
-  else if (path === '/match') renderMatch();
-  else if ((m = path.match(/^\/jobs\/([a-f0-9]{24})\/apply$/))) renderApply(m[1]);
-  else if ((m = path.match(/^\/jobs\/([a-f0-9]{24})$/))) renderJob(m[1]);
+  if (path === '/match') renderMatch();
+  else if ((m = path.match(/^\/jobs\/([a-f0-9]{24})\/apply$/))) renderApply(m[1], renderId);
+  else if ((m = path.match(/^\/jobs\/([a-f0-9]{24})$/))) renderJob(m[1], renderId);
   else if ((m = path.match(/^\/thanks\/([a-f0-9]{24})$/))) renderThanks(m[1], new URLSearchParams(query).has('updated'));
-  else renderHome();
+  else renderHome(renderId);
   window.scrollTo(0, 0);
   view.focus({ preventScroll: true });
 }
 
-function setLanguage(language) {
+/** Applies the page's own texts and direction for the current language. */
+function applyChrome() {
+  const root = document.documentElement;
+  root.lang = uiLanguageFor(state.language);
+  root.dir = isRtl(root.lang) ? 'rtl' : 'ltr';
+  document.querySelectorAll('[data-i18n]').forEach((el) => (el.textContent = t(el.dataset.i18n)));
+  languageSelect.setAttribute('aria-label', t('languageLabel'));
+}
+
+function setLanguage(language, { rerender = true } = {}) {
   state.language = language;
   localStorage.setItem('language', language);
-  if (![...languageSelect.options].some((o) => o.value === language)) {
-    languageSelect.add(new Option(language.toUpperCase(), language));
-  }
   languageSelect.value = language;
-  document.documentElement.lang = language;
+  // Suggestions were written in the previous language: search again.
   state.lastMatches = null;
-  route();
+  applyChrome();
+  if (rerender) route();
 }
 
 let debugEnabled = false;
@@ -635,15 +684,17 @@ async function refreshDebug() {
     .join('');
 }
 
-languageSelect.value = state.language;
+// Start-up: the site's languages come from the server (SITE_LANGUAGES). The
+// first visit picks the browser's language when the site offers it; later
+// visits keep the visitor's choice.
+const cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({}));
+state.languages = cfg.languages?.length ? cfg.languages : ['es'];
+languageSelect.replaceChildren(...state.languages.map((code) => new Option(nativeLanguageName(code), code)));
+const saved = localStorage.getItem('language');
+setLanguage(state.languages.includes(saved) ? saved : preferredLanguage(state.languages), { rerender: false });
 languageSelect.addEventListener('change', () => setLanguage(languageSelect.value));
 window.addEventListener('hashchange', route);
-fetch('/api/config')
-  .then((r) => r.json())
-  .then((cfg) => {
-    debugEnabled = Boolean(cfg.debug);
-    document.getElementById('debug').hidden = !debugEnabled;
-    refreshDebug();
-  })
-  .catch(() => {});
+debugEnabled = Boolean(cfg.debug);
+document.getElementById('debug').hidden = !debugEnabled;
+refreshDebug();
 route();

@@ -10,17 +10,13 @@
 <body>
 <header class="site-header">
   <div class="wrap header-row">
-    <a class="brand" href="#/">Trabaja con nosotros</a>
+    <a class="brand" href="#/" data-i18n="siteTitle">Trabaja con nosotros</a>
     <nav class="header-nav">
-      <a href="#/">Vacantes</a>
-      <a href="#/match" class="nav-cta">Encuentra tu vacante</a>
+      <a href="#/" data-i18n="navJobs">Vacantes</a>
+      <a href="#/match" class="nav-cta" data-i18n="navMatch">Encuentra tu vacante</a>
       <label class="lang">
-        <span class="sr-only">Idioma</span>
-        <select id="language" aria-label="Idioma">
-          <option value="es">Español</option>
-          <option value="en">English</option>
-          <option value="pt">Português</option>
-        </select>
+        <span class="sr-only" data-i18n="languageLabel">Idioma</span>
+        <select id="language"></select>
       </label>
     </nav>
   </div>
@@ -30,14 +26,12 @@
 
 <aside id="debug" class="debug" hidden>
   <div class="debug-head">
-    <strong>Llamadas a la API de Selenios</strong>
-    <span>Solo con DEBUG=true. La API key nunca llega al navegador.</span>
+    <strong data-i18n="debugTitle">Llamadas a la API de Selenios</strong>
+    <span data-i18n="debugNote">Solo con DEBUG=true. La API key nunca llega al navegador.</span>
   </div>
   <table><tbody id="debug-rows"></tbody></table>
 </aside>
 
-<footer class="site-footer wrap">
-  Ejemplo de integración con la API pública de Selenios.
-</footer>
+<footer class="site-footer wrap" data-i18n="footer">Ejemplo de integración con la API pública de Selenios.</footer>
 </body>
 </html>

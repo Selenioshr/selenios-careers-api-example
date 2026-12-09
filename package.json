@@ -12,6 +12,6 @@
     "start": "node --env-file-if-exists=.env server.mjs",
     "dev": "DEBUG=true node --watch --env-file-if-exists=.env server.mjs",
     "smoke": "node --env-file-if-exists=.env scripts/smoke.mjs",
-    "check": "node --check server.mjs && node --check lib/selenios.mjs && node --check scripts/smoke.mjs && node --check scripts/sample-cv.mjs && node --check public/app.js"
+    "check": "node --check server.mjs && node --check lib/selenios.mjs && node --check scripts/smoke.mjs && node --check scripts/sample-cv.mjs && node --check public/app.js && node --check public/i18n.js"
   }
 }

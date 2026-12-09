@@ -19,6 +19,15 @@ const JOBS_TTL_MS = 5 * 60 * 1000;
 
 const OBJECT_ID = /^[a-f0-9]{24}$/;
 const LANGUAGE = /^[a-z]{2}$/;
+
+/**
+ * Rule 11: the languages this site offers, in order (the first is the
+ * default). Validated against the organization's languages at start-up.
+ */
+let siteLanguages = (process.env.SITE_LANGUAGES || 'es,en,pt')
+  .split(',')
+  .map((code) => code.trim().toLowerCase())
+  .filter((code) => LANGUAGE.test(code));
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:-]{1,255}$/;
 
 const recentCalls = [];
@@ -101,6 +110,7 @@ async function readJson(req) {
 const STATIC_FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
 };
 
@@ -111,6 +121,9 @@ async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const language = url.searchParams.get('language') || '';
   if (language && !LANGUAGE.test(language)) return badRequest(res, 'language must be a two-letter code');
+  // The cached routes take only the site's languages: anything else would add
+  // a cache entry per value sent.
+  const cachedLanguageOk = !language || siteLanguages.includes(language);
 
   const file = req.method === 'GET' && STATIC_FILES[url.pathname];
   if (file) {
@@ -120,10 +133,11 @@ async function handle(req, res) {
   }
 
   if (req.method === 'GET' && url.pathname === '/api/config') {
-    return sendJson(res, 200, { debug: DEBUG });
+    return sendJson(res, 200, { debug: DEBUG, languages: siteLanguages });
   }
 
   if (req.method === 'GET' && url.pathname === '/api/jobs') {
+    if (!cachedLanguageOk) return badRequest(res, 'language is not one of this site\'s languages');
     const board = await getBoard(language);
     if (!board.ok) return sendApiError(res, board.res);
     return sendJson(res, 200, { jobs: board.jobs, stale: Boolean(board.stale) });
@@ -133,6 +147,7 @@ async function handle(req, res) {
   if (req.method === 'GET' && match) {
     const jobId = match[1];
     if (!OBJECT_ID.test(jobId)) return sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'No such vacancy' } });
+    if (!cachedLanguageOk) return badRequest(res, 'language is not one of this site\'s languages');
     // The cached board already has the full text (content=true): no extra call.
     const board = await getBoard(language);
     const cached = board.ok && board.jobs.find((job) => job.id === jobId);
@@ -165,7 +180,7 @@ async function handle(req, res) {
   if (req.method === 'POST' && url.pathname === '/api/matches') {
     const { uploadKey, language: lang } = await readJson(req);
     if (typeof uploadKey !== 'string' || !uploadKey) return badRequest(res, 'uploadKey is required');
-    if (lang && !LANGUAGE.test(lang)) return badRequest(res, 'language must be a two-letter code');
+    if (lang && !siteLanguages.includes(lang)) return badRequest(res, 'language is not one of this site\'s languages');
     const r = await selenios.matchJobs(uploadKey, { language: lang || undefined });
     return r.status === 200 ? sendJson(res, 200, { matches: r.json.data.matches }) : sendApiError(res, r);
   }
@@ -175,6 +190,8 @@ async function handle(req, res) {
     if (!OBJECT_ID.test(match[1])) return sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'No such vacancy' } });
     const { answers, consent, language: lang, idempotencyKey } = await readJson(req);
     if (!answers || typeof answers !== 'object' || Array.isArray(answers)) return badRequest(res, 'answers must be an object');
+    // The language the form was read in: it can be any of the organization's.
+    if (lang !== undefined && !LANGUAGE.test(lang)) return badRequest(res, 'language must be a two-letter code');
     // The page keeps one key per application, so a double click or a retry
     // after a timeout reaches the API as the same application (rule 5).
     const key = typeof idempotencyKey === 'string' && IDEMPOTENCY_KEY.test(idempotencyKey) ? idempotencyKey : randomUUID();
@@ -196,6 +213,31 @@ async function handle(req, res) {
   sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'No such route' } });
 }
 
+/**
+ * Keeps only the site languages the organization uses: an unsupported one
+ * answers 400 with the valid list. Also warms the board cache.
+ */
+async function validateSiteLanguages() {
+  const valid = [];
+  for (const code of siteLanguages) {
+    const res = await selenios.listJobs({ language: code });
+    if (res.status === 200) {
+      boards.set(code, { at: Date.now(), jobs: res.json.data.jobs });
+      valid.push(code);
+    } else if (res.status === 400) {
+      const supported = res.json?.error?.details?.supportedLanguages ?? [];
+      console.warn(`SITE_LANGUAGES: "${code}" is not one of the organization's languages (${supported.join(', ')}); skipped.`);
+    } else {
+      // The API is not answering: keep the language and let the cache retry.
+      valid.push(code);
+    }
+  }
+  if (valid.length === 0) throw new Error('None of SITE_LANGUAGES is one of the organization\'s languages.');
+  siteLanguages = valid;
+}
+
+await validateSiteLanguages();
+
 createServer((req, res) => {
   handle(req, res).catch((error) => {
     if (!error.status) console.error(error);
@@ -204,5 +246,5 @@ createServer((req, res) => {
     });
   });
 }).listen(PORT, '127.0.0.1', () => {
-  console.log(`Careers site on http://localhost:${PORT} → ${selenios.baseUrl}${DEBUG ? ' (debug)' : ''}`);
+  console.log(`Careers site on http://localhost:${PORT} → ${selenios.baseUrl} · languages: ${siteLanguages.join(', ')}${DEBUG ? ' (debug)' : ''}`);
 });
