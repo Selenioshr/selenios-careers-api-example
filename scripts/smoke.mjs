@@ -119,7 +119,7 @@ if (!APPLY) {
     switch (f.name) {
       case 'firstName': return 'Lucía';
       case 'lastName': return `Prueba API ${stamp}`;
-      case 'email': return process.env.SMOKE_EMAIL || `qa+api-sandbox-${stamp}@selenios.com`;
+      case 'email': return process.env.SMOKE_EMAIL || `api-smoke-${stamp}@example.com`;
       case 'phoneNumber': return '+5491155550000';
       case 'resumeFile': return uploaded.uploadKey; // the same upload the match read
       case 'linkedinUrl': return undefined; // a LinkedIn URL triggers a paid scrape
@@ -127,9 +127,9 @@ if (!APPLY) {
     if (!f.required) return undefined;
     switch (f.type) {
       case 'text': return 'Respuesta de prueba';
-      case 'email': return `qa+api-sandbox-${stamp}@selenios.com`;
+      case 'email': return `api-smoke-${stamp}@example.com`;
       case 'phone': return '+5491155550000';
-      case 'url': return 'https://selenios.com';
+      case 'url': return 'https://example.com';
       case 'date': return f.maxDate && f.maxDate < '1995-05-21' ? f.maxDate : f.minDate && f.minDate > '1995-05-21' ? f.minDate : '1995-05-21';
       case 'number': return 3;
       case 'boolean': return true;

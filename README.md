@@ -52,6 +52,8 @@ Para probar también una postulación, elige una vacante de prueba:
 JOB_ID=<id de la vacante> npm run smoke -- --apply
 ```
 
+El candidato usa un email `@example.com`, que no recibe correo. Para recibir el correo de confirmación, indica tu propio email con `SMOKE_EMAIL=tu@empresa.com`.
+
 Crea un candidato ficticio en esa vacante, con el flujo completo (puntaje, notificaciones y correo de confirmación), y comprueba que un reintento con la misma `Idempotency-Key` no duplique la postulación.
 
 ## Estructura
@@ -76,6 +78,10 @@ scripts/sample-cv.mjs CV ficticio en PDF para las pruebas
 | `POST /jobs/{jobId}/applications` | `applications.write` | Enviar la postulación |
 
 La documentación completa de la API está en Selenios, en **Administración → API keys → Cómo conectar un sistema**.
+
+## Seguridad
+
+Si encuentras una vulnerabilidad, repórtala de forma privada como se indica en [SECURITY.md](SECURITY.md). No abras un issue público.
 
 ## Licencia
 
